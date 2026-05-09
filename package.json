@@ -12,6 +12,7 @@
     "format": "prettier . --write",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:live": "RUN_LIVE=1 vitest run src/research.live.spec.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

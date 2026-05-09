@@ -1,6 +1,6 @@
 # Live smoke test
 
-Status: ready-for-agent
+Status: done
 
 ## Parent
 
