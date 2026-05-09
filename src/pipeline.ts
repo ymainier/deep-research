@@ -109,6 +109,29 @@ const COMPRESSION_INSTRUCTION = `Compress the transcript above into a Compressed
 - "findings": a lossless markdown rewrite of the evidence. This is a lossless rewrite, not a summary — preserve every fact relevant to the Sub-topic; only remove tool-call boilerplate and obvious duplication.
 - "sources": every distinct {url, title} cited in the evidence.`;
 
+function serializeTranscript({
+  text,
+  toolResults,
+}: {
+  text: string;
+  toolResults: readonly { toolName: string; input: unknown; output: unknown }[];
+}): string {
+  const parts: string[] = [];
+  parts.push("Researcher transcript follows.");
+  if (toolResults.length > 0) {
+    parts.push("\nTool calls and results:");
+    toolResults.forEach((r, i) => {
+      parts.push(
+        `\n--- [${i + 1}] tool: ${r.toolName} ---\ninput: ${JSON.stringify(r.input)}\noutput: ${JSON.stringify(r.output)}`,
+      );
+    });
+  }
+  if (text.trim().length > 0) {
+    parts.push(`\nResearcher final text:\n${text}`);
+  }
+  return parts.join("\n");
+}
+
 async function runResearcher({
   brief,
   subtopic,
@@ -180,6 +203,17 @@ async function runResearcher({
   // `findings` (lossless rewrite) and `queries`; sources come from code.
   const harvested = harvestSources(result.toolResults);
 
+  // Build compression input from the model's final text + a serialized
+  // dump of tool results. We can't replay `result.response.messages`
+  // directly: the gateway-side parallelSearch tool's results don't
+  // survive into response.messages as the tool_result blocks Anthropic
+  // requires, so the API rejects the replay with "Tool results are
+  // missing for tool calls …".
+  const transcript = serializeTranscript({
+    text: result.text,
+    toolResults: result.toolResults,
+  });
+
   try {
     // Compression call defaults to the research-tier model. Per the PRD,
     // swap to config.compressionModel when cost matters — one-line change.
@@ -188,7 +222,7 @@ async function runResearcher({
       schema: compressedFindingsSchema,
       messages: [
         { role: "user", content: userPrompt },
-        ...result.response.messages,
+        { role: "user", content: transcript },
         { role: "user", content: COMPRESSION_INSTRUCTION },
       ],
     });
@@ -201,7 +235,12 @@ async function runResearcher({
       status: "done",
     });
     return { ...compressed.object, sources: harvested };
-  } catch {
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    renderer?.emit({
+      kind: "warning",
+      message: `compression failed for sub-topic ${JSON.stringify(subtopic)}: ${message}`,
+    });
     renderer?.emit({
       kind: "researcherUpdate",
       index,
