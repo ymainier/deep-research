@@ -1,6 +1,6 @@
 # Structured-output compression for researcher findings
 
-Status: ready-for-agent
+Status: done
 
 ## Parent
 

@@ -12,6 +12,12 @@ export const MAX_RESEARCHER_STEPS = 8;
 export const MAX_SEARCHES_PER_RESEARCHER = 5;
 export const MAX_CONCURRENT_RESEARCHERS = 4;
 
+export type CompressedFindings = {
+  queries: string[];
+  findings: string;
+  sources: { url: string; title: string }[];
+};
+
 const briefSchema = jsonSchema<{ brief: string }>({
   type: "object",
   properties: { brief: { type: "string" } },
@@ -27,6 +33,99 @@ const planSchema = jsonSchema<{ subtopics: string[] }>({
   required: ["subtopics"],
   additionalProperties: false,
 });
+
+const compressedFindingsSchema = jsonSchema<CompressedFindings>({
+  type: "object",
+  description:
+    "Compressed researcher findings: a lossless rewrite, not a summary.",
+  properties: {
+    queries: {
+      type: "array",
+      items: { type: "string" },
+      description: "Search queries actually issued during the research loop.",
+    },
+    findings: {
+      type: "string",
+      description:
+        "Lossless markdown rewrite of the evidence. This is a lossless rewrite, not a summary: every fact relevant to the Sub-topic is preserved, just reformatted to remove tool-call boilerplate and obvious duplication.",
+    },
+    sources: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          url: { type: "string" },
+          title: { type: "string" },
+        },
+        required: ["url", "title"],
+        additionalProperties: false,
+      },
+      description: "Distinct {url, title} sources cited in the findings.",
+    },
+  },
+  required: ["queries", "findings", "sources"],
+  additionalProperties: false,
+});
+
+const COMPRESSION_INSTRUCTION = `Compress the transcript above into a CompressedFindings object.
+
+- "queries": the search queries actually issued during the loop.
+- "findings": a lossless markdown rewrite of the evidence. This is a lossless rewrite, not a summary — preserve every fact relevant to the Sub-topic; only remove tool-call boilerplate and obvious duplication.
+- "sources": every distinct {url, title} cited in the evidence.`;
+
+async function runResearcher({
+  brief,
+  subtopic,
+  model,
+}: {
+  brief: string;
+  subtopic: string;
+  model: string;
+}): Promise<CompressedFindings | null> {
+  const userPrompt = `Brief:\n${brief}\n\nSub-topic to investigate:\n${subtopic}`;
+  const tools = {
+    web_search: gateway.tools.parallelSearch({ mode: "agentic" }),
+  };
+  const result = await generateText({
+    model,
+    system: RESEARCHER_PROMPT,
+    prompt: userPrompt,
+    tools,
+    stopWhen: stepCountIs(MAX_RESEARCHER_STEPS),
+    // Code-enforced search budget: once the model has issued
+    // MAX_SEARCHES_PER_RESEARCHER calls, deactivate the tool so further
+    // calls are impossible. The proper "{ error: 'search budget exhausted' }"
+    // tool-result wrapper lands in issue #05 (Search-tool wrapper hardening).
+    prepareStep: ({ steps }) => {
+      const used = steps.reduce(
+        (n, s) =>
+          n + s.toolCalls.filter((c) => c.toolName === "web_search").length,
+        0,
+      );
+      if (used >= MAX_SEARCHES_PER_RESEARCHER) {
+        return { activeTools: [] };
+      }
+      return {};
+    },
+  });
+
+  try {
+    // Compression call defaults to the research-tier model. Per the PRD,
+    // swap to config.compressionModel when cost matters — one-line change.
+    const compressed = await generateObject({
+      model,
+      schema: compressedFindingsSchema,
+      messages: [
+        { role: "user", content: userPrompt },
+        ...result.response.messages,
+        { role: "user", content: COMPRESSION_INSTRUCTION },
+      ],
+    });
+    return compressed.object;
+  } catch {
+    return null;
+  }
+}
 
 export async function runResearch({
   question,
@@ -54,40 +153,18 @@ export async function runResearch({
     MAX_CONCURRENT_RESEARCHERS,
   );
 
-  const findings: string[] = [];
+  const compressed: CompressedFindings[] = [];
   for (const subtopic of subtopics) {
-    const tools = {
-      web_search: gateway.tools.parallelSearch({ mode: "agentic" }),
-    };
-    const result = await generateText({
-      model,
-      system: RESEARCHER_PROMPT,
-      prompt: `Brief:\n${brief}\n\nSub-topic to investigate:\n${subtopic}`,
-      tools,
-      stopWhen: stepCountIs(MAX_RESEARCHER_STEPS),
-      // Code-enforced search budget: once the model has issued
-      // MAX_SEARCHES_PER_RESEARCHER calls, deactivate the tool so further
-      // calls are impossible. The proper "{ error: 'search budget exhausted' }"
-      // tool-result wrapper lands in issue #05 (Search-tool wrapper hardening).
-      prepareStep: ({ steps }) => {
-        const used = steps.reduce(
-          (n, s) =>
-            n + s.toolCalls.filter((c) => c.toolName === "web_search").length,
-          0,
-        );
-        if (used >= MAX_SEARCHES_PER_RESEARCHER) {
-          return { activeTools: [] };
-        }
-        return {};
-      },
-    });
-    findings.push(`## ${subtopic}\n\n${result.text}`);
+    const result = await runResearcher({ brief, subtopic, model });
+    if (result !== null) compressed.push(result);
   }
+
+  const findingsBlock = compressed.map((c) => c.findings).join("\n\n---\n\n");
 
   const writerResult = await generateText({
     model,
     system: WRITER_PROMPT,
-    prompt: `Brief:\n${brief}\n\nResearcher findings:\n${findings.join("\n\n---\n\n")}`,
+    prompt: `Brief:\n${brief}\n\nResearcher findings:\n${findingsBlock}`,
   });
 
   return writerResult.text;
