@@ -1,39 +1,61 @@
 import { describe, expect, it } from "vitest";
-import { withSearchBudget } from "./researcher.ts";
+import { createBudgetedSearch } from "./researcher.ts";
 
-describe("withSearchBudget", () => {
-  it("forwards calls to the underlying executor while under the budget", async () => {
+describe("createBudgetedSearch", () => {
+  it("forwards calls to the underlying client unchanged while under the budget", async () => {
     const calls: string[] = [];
-    const execute = withSearchBudget(async (q: string) => {
-      calls.push(q);
-      return { results: [`hit:${q}`] };
-    }, 3);
+    const search = createBudgetedSearch({
+      client: async (q: string) => {
+        calls.push(q);
+        return { results: [`hit:${q}`] };
+      },
+      maxSearches: 3,
+    });
 
-    expect(await execute("a")).toEqual({ results: ["hit:a"] });
-    expect(await execute("b")).toEqual({ results: ["hit:b"] });
-    expect(await execute("c")).toEqual({ results: ["hit:c"] });
+    expect(await search("a")).toEqual({ results: ["hit:a"] });
+    expect(await search("b")).toEqual({ results: ["hit:b"] });
+    expect(await search("c")).toEqual({ results: ["hit:c"] });
     expect(calls).toEqual(["a", "b", "c"]);
   });
 
-  it("returns a budget-exhausted error tool result once the cap is reached, without invoking the underlying executor", async () => {
-    let underlyingCalls = 0;
-    const execute = withSearchBudget(async (q: string) => {
-      underlyingCalls++;
-      return { results: [q] };
-    }, 2);
+  it("converts a thrown error from the client into a tool-result error so the model can recover", async () => {
+    const search = createBudgetedSearch({
+      client: async () => {
+        throw new Error("network down");
+      },
+      maxSearches: 5,
+    });
 
-    await execute("a");
-    await execute("b");
-    const overflow = await execute("c");
-
-    expect(overflow).toEqual({ error: "search budget exhausted" });
-    expect(underlyingCalls).toBe(2);
+    expect(await search("anything")).toEqual({
+      error: "search failed: network down",
+    });
   });
 
-  it("keeps returning the budget-exhausted error on every subsequent call", async () => {
-    const execute = withSearchBudget(async () => ({ ok: true }), 1);
-    await execute("a");
-    expect(await execute("b")).toEqual({ error: "search budget exhausted" });
-    expect(await execute("c")).toEqual({ error: "search budget exhausted" });
+  it("treats a rejected promise from the client the same as a thrown error", async () => {
+    const search = createBudgetedSearch({
+      client: () => Promise.reject(new Error("timeout")),
+      maxSearches: 5,
+    });
+
+    expect(await search("anything")).toEqual({
+      error: "search failed: timeout",
+    });
+  });
+
+  it("returns a budget-exhausted error tool result once the cap is reached, without invoking the client", async () => {
+    let underlyingCalls = 0;
+    const search = createBudgetedSearch({
+      client: async (q: string) => {
+        underlyingCalls++;
+        return { results: [q] };
+      },
+      maxSearches: 2,
+    });
+
+    await search("a");
+    await search("b");
+    expect(await search("c")).toEqual({ error: "search budget exhausted" });
+    expect(await search("d")).toEqual({ error: "search budget exhausted" });
+    expect(underlyingCalls).toBe(2);
   });
 });

@@ -1,6 +1,6 @@
 # Parallel researchers + per-search try/catch
 
-Status: ready-for-agent
+Status: done
 
 ## Parent
 

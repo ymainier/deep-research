@@ -8,8 +8,9 @@ import { formatTimestamp } from "./timestamp.ts";
 
 async function main(): Promise<void> {
   let question: string;
+  let maxParallel: number;
   try {
-    ({ question } = parseCliArgs(process.argv.slice(2)));
+    ({ question, maxParallel } = parseCliArgs(process.argv.slice(2)));
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n`);
     process.exit(1);
@@ -34,6 +35,7 @@ async function main(): Promise<void> {
   const text = await runResearch({
     question,
     model: config.researchModel,
+    maxParallel,
   });
 
   const runDir = join(process.cwd(), "reports", formatTimestamp(new Date()));

@@ -96,8 +96,13 @@ async function runResearcher({
     stopWhen: stepCountIs(MAX_RESEARCHER_STEPS),
     // Code-enforced search budget: once the model has issued
     // MAX_SEARCHES_PER_RESEARCHER calls, deactivate the tool so further
-    // calls are impossible. The proper "{ error: 'search budget exhausted' }"
-    // tool-result wrapper lands in issue #05 (Search-tool wrapper hardening).
+    // calls are impossible. The proper budget/error tool-result wrapper
+    // (`createBudgetedSearch` in researcher.ts) is the deep-module
+    // testable surface and is ready to plug in when we move to a
+    // client-side search backend; today the gateway runs parallelSearch
+    // server-side and ParallelSearchOutput already includes a
+    // ParallelSearchError shape for thrown/rejected requests, so error
+    // tool-results reach the model without our wrapper.
     prepareStep: ({ steps }) => {
       const used = steps.reduce(
         (n, s) =>
@@ -132,9 +137,11 @@ async function runResearcher({
 export async function runResearch({
   question,
   model,
+  maxParallel = MAX_CONCURRENT_RESEARCHERS,
 }: {
   question: string;
   model: string;
+  maxParallel?: number;
 }): Promise<string> {
   const briefResult = await generateObject({
     model,
@@ -150,16 +157,24 @@ export async function runResearch({
     prompt: brief,
     schema: planSchema,
   });
-  const subtopics = truncatePlan(
-    planResult.object.subtopics,
-    MAX_CONCURRENT_RESEARCHERS,
-  );
+  const subtopics = truncatePlan(planResult.object.subtopics, maxParallel);
 
-  const compressed: CompressedFindings[] = [];
-  for (const subtopic of subtopics) {
-    const result = await runResearcher({ brief, subtopic, model });
-    if (result !== null) compressed.push(result);
-  }
+  const settled = await Promise.all(
+    subtopics.map(async (subtopic) => {
+      try {
+        return await runResearcher({ brief, subtopic, model });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(
+          `[warn] researcher failed for sub-topic ${JSON.stringify(subtopic)}: ${message}\n`,
+        );
+        return null;
+      }
+    }),
+  );
+  const compressed: CompressedFindings[] = settled.filter(
+    (r): r is CompressedFindings => r !== null,
+  );
 
   const findingsBlock = compressed.map((c) => c.findings).join("\n\n---\n\n");
   const sources = dedupeAndNumber(compressed);
