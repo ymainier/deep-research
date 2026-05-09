@@ -120,6 +120,32 @@ function createPlainRenderer(stream: StreamWithTTY): ProgressRenderer {
   };
 }
 
+export function createJsonlTraceRenderer(stream: Writable): ProgressRenderer {
+  return {
+    emit(event) {
+      stream.write(
+        JSON.stringify({ ts: new Date().toISOString(), ...event }) + "\n",
+      );
+    },
+    close() {
+      // no-op; closing the file descriptor is the caller's job
+    },
+  };
+}
+
+export function combineRenderers(
+  ...renderers: ProgressRenderer[]
+): ProgressRenderer {
+  return {
+    emit(event) {
+      for (const r of renderers) r.emit(event);
+    },
+    close() {
+      for (const r of renderers) r.close();
+    },
+  };
+}
+
 function formatPlain(event: ProgressEvent): string {
   switch (event.kind) {
     case "phaseStart":

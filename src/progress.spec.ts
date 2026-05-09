@@ -1,6 +1,11 @@
 import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { createProgressRenderer } from "./progress.ts";
+import {
+  combineRenderers,
+  createJsonlTraceRenderer,
+  createProgressRenderer,
+} from "./progress.ts";
+import type { ProgressEvent, ProgressRenderer } from "./progress.ts";
 
 class FakeStream extends Writable {
   isTTY: boolean;
@@ -92,5 +97,63 @@ describe("createProgressRenderer (non-TTY branch)", () => {
     renderer.emit({ kind: "phaseEnd", phase: "Planning" });
     renderer.close();
     expect(stream.output()).toBe("[INFO] Planning: done\n");
+  });
+});
+
+describe("createJsonlTraceRenderer", () => {
+  it("writes one JSON line per event, each independently parseable", () => {
+    const stream = new FakeStream({ isTTY: false });
+    const tracer = createJsonlTraceRenderer(stream);
+    tracer.emit({ kind: "phaseStart", phase: "Brief" });
+    tracer.emit({
+      kind: "researcherUpdate",
+      index: 1,
+      subtopic: "x",
+      searches: 2,
+      max: 5,
+      status: "running",
+    });
+    tracer.close();
+    const lines = stream.output().split("\n").filter(Boolean);
+    expect(lines).toHaveLength(2);
+    const parsed = lines.map((l) => JSON.parse(l));
+    expect(parsed[0]).toMatchObject({ kind: "phaseStart", phase: "Brief" });
+    expect(parsed[1]).toMatchObject({
+      kind: "researcherUpdate",
+      index: 1,
+      searches: 2,
+    });
+  });
+});
+
+describe("combineRenderers", () => {
+  it("forwards every emit to each underlying renderer", () => {
+    const a: ProgressEvent[] = [];
+    const b: ProgressEvent[] = [];
+    const renderers: ProgressRenderer[] = [
+      { emit: (e) => a.push(e), close: () => {} },
+      { emit: (e) => b.push(e), close: () => {} },
+    ];
+    const combined = combineRenderers(...renderers);
+    combined.emit({ kind: "phaseStart", phase: "X" });
+    combined.emit({ kind: "warning", message: "oops" });
+    combined.close();
+    expect(a).toEqual([
+      { kind: "phaseStart", phase: "X" },
+      { kind: "warning", message: "oops" },
+    ]);
+    expect(b).toEqual(a);
+  });
+
+  it("calls close on every underlying renderer exactly once", () => {
+    let aClosed = 0;
+    let bClosed = 0;
+    const combined = combineRenderers(
+      { emit: () => {}, close: () => aClosed++ },
+      { emit: () => {}, close: () => bClosed++ },
+    );
+    combined.close();
+    expect(aClosed).toBe(1);
+    expect(bClosed).toBe(1);
   });
 });

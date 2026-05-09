@@ -1,16 +1,22 @@
 #!/usr/bin/env node
+import { mkdirSync, createWriteStream } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import * as readline from "node:readline/promises";
 import { parseCliArgs } from "./cli-args.ts";
 import { runClarification } from "./clarify.ts";
 import { loadConfig } from "./config.ts";
 import { loadState, writeRun } from "./persistence.ts";
-import { runResearch, runWriterOnly } from "./pipeline.ts";
-import { createProgressRenderer } from "./progress.ts";
+import { NoResearchersError, runResearch, runWriterOnly } from "./pipeline.ts";
+import {
+  combineRenderers,
+  createJsonlTraceRenderer,
+  createProgressRenderer,
+} from "./progress.ts";
+import type { ProgressRenderer } from "./progress.ts";
 import { formatTimestamp } from "./timestamp.ts";
 
 const USAGE =
-  'usage: pnpm research "<question>" [--max-parallel <n>] [--no-clarify] [--out-dir <path>] [--from-state <path>]';
+  'usage: pnpm research "<question>" [--max-parallel <n>] [--no-clarify] [--out-dir <path>] [--from-state <path>] [--debug]';
 
 async function readQuestionFromStdin(): Promise<string | null> {
   if (process.stdin.isTTY) return null;
@@ -26,6 +32,34 @@ function resolveOutDir(outDir: string | undefined): string {
   return isAbsolute(base) ? base : join(process.cwd(), base);
 }
 
+type RendererBundle = {
+  renderer: ProgressRenderer;
+  closeAll(): void;
+};
+
+function buildRenderer(runDir: string, debug: boolean): RendererBundle {
+  const screen = createProgressRenderer(process.stderr);
+  if (!debug) {
+    return {
+      renderer: screen,
+      closeAll: () => screen.close(),
+    };
+  }
+  mkdirSync(runDir, { recursive: true });
+  const traceStream = createWriteStream(join(runDir, "trace.jsonl"), {
+    flags: "w",
+  });
+  const tracer = createJsonlTraceRenderer(traceStream);
+  return {
+    renderer: combineRenderers(screen, tracer),
+    closeAll: () => {
+      screen.close();
+      tracer.close();
+      traceStream.end();
+    },
+  };
+}
+
 async function main(): Promise<void> {
   let parsed;
   try {
@@ -34,7 +68,7 @@ async function main(): Promise<void> {
     process.stderr.write(`${(err as Error).message}\n`);
     process.exit(1);
   }
-  const { maxParallel, noClarify, fromState, outDir } = parsed;
+  const { maxParallel, noClarify, fromState, outDir, debug } = parsed;
 
   try {
     process.loadEnvFile();
@@ -52,7 +86,8 @@ async function main(): Promise<void> {
   process.env.AI_GATEWAY_API_KEY = config.gatewayApiKey;
 
   const baseOutDir = resolveOutDir(outDir);
-  const renderer = createProgressRenderer(process.stderr);
+  const runDir = join(baseOutDir, formatTimestamp(new Date()));
+  const { renderer, closeAll } = buildRenderer(runDir, debug);
   const onChunk = (chunk: string): void => {
     process.stdout.write(chunk);
   };
@@ -64,6 +99,7 @@ async function main(): Promise<void> {
     try {
       state = await loadState(fromState);
     } catch (err) {
+      closeAll();
       process.stderr.write(`${(err as Error).message}\n`);
       process.exit(1);
     }
@@ -73,8 +109,7 @@ async function main(): Promise<void> {
       renderer,
       onChunk,
     });
-    renderer.close();
-    const runDir = join(baseOutDir, formatTimestamp(new Date()));
+    closeAll();
     await writeRun({ state, report, runDir });
     process.stderr.write(`\nreport written to ${join(runDir, "report.md")}\n`);
     return;
@@ -84,6 +119,7 @@ async function main(): Promise<void> {
   if (!question) {
     const fromStdin = await readQuestionFromStdin();
     if (!fromStdin) {
+      closeAll();
       process.stderr.write(`${USAGE}\n`);
       process.exit(1);
     }
@@ -119,21 +155,31 @@ async function main(): Promise<void> {
   }
 
   if (outcome.kind === "cancelled") {
+    closeAll();
     process.stderr.write("cancelled, no report written\n");
     process.exit(2);
   }
 
-  const { state, report } = await runResearch({
-    question,
-    messages: outcome.messages,
-    model: config.researchModel,
-    maxParallel,
-    renderer,
-    onChunk,
-  });
-  renderer.close();
+  let state, report;
+  try {
+    ({ state, report } = await runResearch({
+      question,
+      messages: outcome.messages,
+      model: config.researchModel,
+      maxParallel,
+      renderer,
+      onChunk,
+    }));
+  } catch (err) {
+    closeAll();
+    if (err instanceof NoResearchersError) {
+      process.stderr.write(`${err.message}\n`);
+      process.exit(1);
+    }
+    throw err;
+  }
+  closeAll();
 
-  const runDir = join(baseOutDir, formatTimestamp(new Date()));
   await writeRun({ state, report, runDir });
   process.stderr.write(`\nreport written to ${join(runDir, "report.md")}\n`);
 }

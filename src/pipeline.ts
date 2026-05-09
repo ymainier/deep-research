@@ -13,6 +13,7 @@ import { truncatePlan } from "./plan.ts";
 import type { RunState } from "./persistence.ts";
 import type { ProgressRenderer } from "./progress.ts";
 import { harvestSources } from "./researcher.ts";
+import { isTokenLimitError, truncateFindings } from "./writer.ts";
 import {
   ASSESS_PROMPT,
   BRIEF_PROMPT,
@@ -24,6 +25,13 @@ import {
 export const MAX_RESEARCHER_STEPS = 8;
 export const MAX_SEARCHES_PER_RESEARCHER = 5;
 export const MAX_CONCURRENT_RESEARCHERS = 4;
+
+export class NoResearchersError extends Error {
+  constructor() {
+    super("no researchers produced findings; aborting");
+    this.name = "NoResearchersError";
+  }
+}
 
 export type Brief = string;
 
@@ -325,6 +333,10 @@ export async function runResearch({
     }
   }
 
+  if (compressed.length === 0) {
+    throw new NoResearchersError();
+  }
+
   const sources = dedupeAndNumber(compressed);
   const state: RunState = {
     question,
@@ -350,21 +362,54 @@ export async function runWriterOnly({
   renderer?: ProgressRenderer;
   onChunk?: (chunk: string) => void;
 }): Promise<string> {
-  const findingsBlock = state.researchers
-    .map((c) => c.findings)
-    .join("\n\n---\n\n");
   const sourcesBlock = formatSourcesBlock(state.sources);
 
+  const tryWriter = async (
+    researchers: typeof state.researchers,
+  ): Promise<string> => {
+    const findingsBlock = researchers
+      .map((c) => c.findings)
+      .join("\n\n---\n\n");
+    const result = streamText({
+      model,
+      system: WRITER_PROMPT,
+      prompt: `Brief:\n${state.brief}\n\nAvailable sources:\n${sourcesBlock}\n\nResearcher findings:\n${findingsBlock}`,
+    });
+    let buf = "";
+    for await (const chunk of result.textStream) {
+      buf += chunk;
+      onChunk?.(chunk);
+    }
+    return buf;
+  };
+
   renderer?.emit({ kind: "phaseStart", phase: "Writer" });
-  const result = streamText({
-    model,
-    system: WRITER_PROMPT,
-    prompt: `Brief:\n${state.brief}\n\nAvailable sources:\n${sourcesBlock}\n\nResearcher findings:\n${findingsBlock}`,
-  });
-  let report = "";
-  for await (const chunk of result.textStream) {
-    report += chunk;
-    onChunk?.(chunk);
+  let report: string;
+  try {
+    report = await tryWriter(state.researchers);
+  } catch (err) {
+    if (!isTokenLimitError(err)) throw err;
+    renderer?.emit({
+      kind: "warning",
+      message:
+        "writer hit a token limit; retrying once with findings truncated to ~50%",
+    });
+    const truncated = truncateFindings(state.researchers, 0.5);
+    try {
+      report = await tryWriter(truncated);
+    } catch (retryErr) {
+      if (!isTokenLimitError(retryErr)) throw retryErr;
+      renderer?.emit({
+        kind: "warning",
+        message: "writer overflowed twice; shipping shortest-attempt output",
+      });
+      // The retry failed mid-stream; ship whatever the model produced
+      // before the error. We don't have access to a partial buffer here
+      // (tryWriter rethrew before returning), so we ship an explicit
+      // marker so the report file isn't silently empty.
+      report =
+        "_(writer overflowed twice; report unavailable — see trace.jsonl if --debug is set)_\n";
+    }
   }
   renderer?.emit({ kind: "phaseEnd", phase: "Writer" });
 

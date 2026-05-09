@@ -7,6 +7,7 @@ describe("parseCliArgs", () => {
       question: "What is X?",
       maxParallel: 4,
       noClarify: false,
+      debug: false,
     });
   });
 
@@ -15,6 +16,7 @@ describe("parseCliArgs", () => {
       question: undefined,
       maxParallel: 4,
       noClarify: false,
+      debug: false,
     });
   });
 
@@ -23,6 +25,7 @@ describe("parseCliArgs", () => {
       question: undefined,
       maxParallel: 4,
       noClarify: false,
+      debug: false,
     });
   });
 
@@ -31,6 +34,7 @@ describe("parseCliArgs", () => {
       question: "What is X?",
       maxParallel: 4,
       noClarify: true,
+      debug: false,
     });
   });
 
@@ -39,6 +43,7 @@ describe("parseCliArgs", () => {
       question: "What is X?",
       maxParallel: 8,
       noClarify: false,
+      debug: false,
     });
   });
 
@@ -82,5 +87,12 @@ describe("parseCliArgs", () => {
     expect(() =>
       parseCliArgs(["--from-state", "/tmp/state.json"]),
     ).not.toThrow();
+  });
+
+  it("--debug sets debug: true (default false)", () => {
+    expect(parseCliArgs(["What is X?"])).toMatchObject({ debug: false });
+    expect(parseCliArgs(["What is X?", "--debug"])).toMatchObject({
+      debug: true,
+    });
   });
 });
