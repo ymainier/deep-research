@@ -34,7 +34,7 @@ The CLI streams phase markers and per-researcher progress to stderr, and streams
 18. As a developer, I want both the research-tier and compression-tier model IDs configurable via environment variables, so that I can swap providers or model versions without editing source.
 19. As a developer, when a single web-search call fails, I want only that call to fail (the **Researcher** continues) so that one flaky network event doesn't abort an entire batch.
 20. As a developer, when a **Researcher** fails entirely, I want the **Run** to continue with the remaining **Researchers** as long as at least one succeeded, so that a partial **Report** is still produced.
-21. As a developer, when *all* **Researchers** fail, I want the **Run** to exit with a non-zero code and a clear stderr message, so that I'm not handed an empty or hallucinated report.
+21. As a developer, when _all_ **Researchers** fail, I want the **Run** to exit with a non-zero code and a clear stderr message, so that I'm not handed an empty or hallucinated report.
 22. As a developer, when the final-report call hits a token limit, I want one automatic retry with truncated **Compressed findings**, so that occasional overflow doesn't kill an otherwise-complete **Run**.
 23. As a developer who pressed Ctrl-C or sent EOF at the **Clarification** prompt, I want a clean exit with code 2 and "cancelled, no report written", so that aborting is unambiguous.
 24. As a developer, I want exit codes `0` (report written), `1` (unrecoverable error), `2` (cancelled at clarification), so that scripts can branch on outcome.
@@ -81,7 +81,7 @@ Flat-by-phase layout under `src/`. Each module has the contract below; file path
 
 ### Citation strategy
 
-The writer is *not* trusted to invent citation numbers. Before the writer runs, all **Sources** across all researchers are deduplicated by URL and assigned stable numbers. The writer prompt includes the numbered list and instructs the model to cite using only those numbers and to reproduce the same list at the end of the **Report**. After writing, a regex-based validator (no model call) checks structural integrity. Validation failures are warned on stderr but do not block the write or trigger a retry.
+The writer is _not_ trusted to invent citation numbers. Before the writer runs, all **Sources** across all researchers are deduplicated by URL and assigned stable numbers. The writer prompt includes the numbered list and instructs the model to cite using only those numbers and to reproduce the same list at the end of the **Report**. After writing, a regex-based validator (no model call) checks structural integrity. Validation failures are warned on stderr but do not block the write or trigger a retry.
 
 ### CLI surface
 
@@ -96,19 +96,19 @@ Options:
   --out-dir <path>          Override ./reports/
 ```
 
-Status lines go to stderr; final report streams to stdout *and* is written to `report.md`.
+Status lines go to stderr; final report streams to stdout _and_ is written to `report.md`.
 
 ### Failure handling
 
-| Failure | Handling |
-|---|---|
-| One search call throws | Caught inside the tool wrapper; returns `{ error }` to the model |
-| One **Researcher** fails entirely | Logged to stderr; that researcher contributes nothing; **Run** continues |
-| All **Researchers** fail | Exit 1, no report written |
+| Failure                           | Handling                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| One search call throws            | Caught inside the tool wrapper; returns `{ error }` to the model               |
+| One **Researcher** fails entirely | Logged to stderr; that researcher contributes nothing; **Run** continues       |
+| All **Researchers** fail          | Exit 1, no report written                                                      |
 | Final-report token-limit overflow | One retry with `findings` truncated ~50%; on second failure, ship what we have |
-| Rate-limit (429) | No explicit handling — relies on AI SDK / Gateway retries |
-| Empty/EOF at clarification prompt | Exit 2, "cancelled, no report written" |
-| Citation validation fails | Stderr warning; report still written |
+| Rate-limit (429)                  | No explicit handling — relies on AI SDK / Gateway retries                      |
+| Empty/EOF at clarification prompt | Exit 2, "cancelled, no report written"                                         |
+| Citation validation fails         | Stderr warning; report still written                                           |
 
 ### Persistence shape
 
@@ -162,14 +162,14 @@ This is a fresh repo with one `console.log("hey")` source file and an empty test
 - **HTTP service / multi-user mode** — the design is a single-process CLI. A service wrapper is a future concern; the core `runResearch()` function is reusable but no HTTP, auth, queueing, or job state is in scope.
 - **Memory across runs** — every **Run** starts cold. No long-term store of prior research, no embedding index of past reports.
 - **Crash-resume mid-run** — `--from-state` only resumes from the writer step. Mid-research crash recovery (idempotency keys, partial-write detection, in-flight researcher reattach) is not implemented.
-- **MCP servers / pluggable tools** — the LangChain reference supports MCP-loaded tools. We support exactly one search tool (Parallel via Gateway). Native provider web search and Tavily are deliberately *not* wired up in v1.
+- **MCP servers / pluggable tools** — the LangChain reference supports MCP-loaded tools. We support exactly one search tool (Parallel via Gateway). Native provider web search and Tavily are deliberately _not_ wired up in v1.
 - **Native provider server-side web search** — Anthropic's `web_search_20250305` and OpenAI's `web_search_preview` are not used. Detection logic for these (the Python `openai_websearch_called` / `anthropic_websearch_called` shims) is correspondingly absent.
 - **Multi-provider model abstraction** — even though the AI Gateway makes provider switching trivial, the v1 default is Anthropic via Gateway. No fallback chain, no per-phase provider routing beyond the two-tier split.
 - **Mock-driven E2E orchestration tests** — see Testing Decisions for rationale.
 - **Quality evaluation** — no eval harness, no scoring rubric, no DeepResearch-Bench replication. Quality is judged by human inspection of generated reports.
 - **GUI / Studio UI** — no LangSmith Studio replacement. `--debug` + `trace.jsonl` is the inspection surface.
 - **Rate-limit-aware scheduling** — `maxConcurrentResearchers` is a static cap, not adaptive. Backoff is whatever the AI SDK / Gateway provides.
-- **Citation completeness** — we validate that `[N]` references resolve and sources are referenced at least once. We do *not* validate that every claim in the **Report** has a citation; that's not mechanically checkable.
+- **Citation completeness** — we validate that `[N]` references resolve and sources are referenced at least once. We do _not_ validate that every claim in the **Report** has a citation; that's not mechanically checkable.
 
 ## Further Notes
 
@@ -177,4 +177,4 @@ This is a fresh repo with one `console.log("hey")` source file and an empty test
 - The `gateway.tools.parallelSearch({ mode: 'agentic' })` tool returns excerpts directly, which is why we have **no** per-URL summarization step (the Python `summarization_model` is not present in this design). If a future search backend returns raw HTML, that step would need to be added.
 - The decision to use `generateObject` for compression rather than a separate compression-model pass means the strong **Researcher** model produces the compressed output, not the cheap compression model. If compression cost ever matters at scale, route the final `generateObject` call to `COMPRESSION_MODEL` — it's a one-line change.
 - The Python team's `* 4` chars-per-token approximation for truncation is a known imprecision that hits CJK languages harder. We use the same approximation in the writer's truncation retry; if French/CJK reports are observed to overflow, revisit.
-- A live smoke test result file should *not* be checked into the repo (it changes every run and embeds API-derived content). `.gitignore` should exclude `./reports/`.
+- A live smoke test result file should _not_ be checked into the repo (it changes every run and embeds API-derived content). `.gitignore` should exclude `./reports/`.

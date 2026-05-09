@@ -1,16 +1,16 @@
 # Big picture
 
-It's a **LangGraph agent that produces a Markdown research report from a user question**, built around a "scope → research → write" three-phase pipeline. The interesting design choice is that the *research* phase is multi-agent (a supervisor delegating to parallel researcher sub-agents), but the *writing* phase is single-shot. This split is deliberate — and the rationale is the most interesting part of the project.
+It's a **LangGraph agent that produces a Markdown research report from a user question**, built around a "scope → research → write" three-phase pipeline. The interesting design choice is that the _research_ phase is multi-agent (a supervisor delegating to parallel researcher sub-agents), but the _writing_ phase is single-shot. This split is deliberate — and the rationale is the most interesting part of the project.
 
 ## The codebase: 5 files
 
-| File | Role |
-|---|---|
-| `deep_researcher.py` | The whole graph — nodes, subgraphs, routing, retry logic |
-| `state.py` | Typed state (`TypedDict`/Pydantic) and structured-output schemas |
-| `prompts.py` | All 8 prompt templates as module-level string constants |
-| `configuration.py` | `Configuration` Pydantic model exposed to the LangGraph Studio UI |
-| `utils.py` | Tavily search wrapper, MCP loader, native search detection, `think_tool`, helpers |
+| File                 | Role                                                                              |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `deep_researcher.py` | The whole graph — nodes, subgraphs, routing, retry logic                          |
+| `state.py`           | Typed state (`TypedDict`/Pydantic) and structured-output schemas                  |
+| `prompts.py`         | All 8 prompt templates as module-level string constants                           |
+| `configuration.py`   | `Configuration` Pydantic model exposed to the LangGraph Studio UI                 |
+| `utils.py`           | Tavily search wrapper, MCP loader, native search detection, `think_tool`, helpers |
 
 # The graph topology
 
@@ -48,7 +48,7 @@ The prompt itself contains rules like "if you've already asked a clarifying ques
 
 Calls the model with `.with_structured_output(ResearchQuestion)`. Uses the `transform_messages_into_research_topic_prompt` whose rules are: maximize specificity, fill gaps as open-ended (don't invent constraints), use first-person ("I"), and include source-quality guidance (academic → primary papers, people → LinkedIn, etc.).
 
-Then it builds the supervisor's *separate* message thread via the `override_reducer` trick (see "State design" below), seeding it with the formatted `lead_researcher_prompt` as a system message and the brief as a human message.
+Then it builds the supervisor's _separate_ message thread via the `override_reducer` trick (see "State design" below), seeding it with the formatted `lead_researcher_prompt` as a system message and the brief as a human message.
 
 # Phase 2 — Research (the multi-agent loop)
 
@@ -61,17 +61,19 @@ A simple two-node loop: `supervisor` → `supervisor_tools` → back. The superv
 - `think_tool(reflection: str)` — pure reflection, no I/O
 
 `think_tool` is a clever pattern. It's a no-op tool that just echoes its argument back as a `ToolMessage`. The point is to force the model to externalize reasoning as a tool call, which:
+
 1. Makes the trace inspectable
 2. Slots cleanly into the ReAct loop's tool-use rhythm rather than making the supervisor produce a free-text "thought" that's harder to constrain
 
-The `lead_researcher_prompt` explicitly tells the supervisor: use `think_tool` *before* `ConductResearch` (plan), and *after* receiving results (assess). And critically: **don't call `think_tool` in parallel with other tools** — otherwise the reflection would happen before the results are observed, defeating its purpose.
+The `lead_researcher_prompt` explicitly tells the supervisor: use `think_tool` _before_ `ConductResearch` (plan), and _after_ receiving results (assess). And critically: **don't call `think_tool` in parallel with other tools** — otherwise the reflection would happen before the results are observed, defeating its purpose.
 
 Scaling rules baked into the prompt (these are crucial):
+
 - Simple lookups → 1 sub-agent
 - Comparisons "A vs B vs C" → one sub-agent per element
 - Default: **bias toward a single sub-agent**
 
-This last bullet is the interesting one. The blog post is explicit that they tested both single-agent and multi-agent approaches and found single-agent performs *worse* for queries with multiple sub-topics (e.g. "compare OpenAI vs Anthropic vs Google on AI safety") because the single context window has to juggle tool feedback for all sub-topics simultaneously, leading to context clash. So they use multi-agent only when needed, with parallelism limited by `max_concurrent_research_units`.
+This last bullet is the interesting one. The blog post is explicit that they tested both single-agent and multi-agent approaches and found single-agent performs _worse_ for queries with multiple sub-topics (e.g. "compare OpenAI vs Anthropic vs Google on AI safety") because the single context window has to juggle tool feedback for all sub-topics simultaneously, leading to context clash. So they use multi-agent only when needed, with parallelism limited by `max_concurrent_research_units`.
 
 ## `supervisor_tools` — exit conditions
 
@@ -115,14 +117,15 @@ Token-limit handling: up to 3 retries, each removing older messages via `remove_
 
 Single LLM call. Takes `research_brief`, full message history, and concatenated `notes` (one compressed summary per researcher) and produces Markdown.
 
-The prompt is deliberately *not* a system message — it's one big `HumanMessage` containing everything. This is a quirk worth noting: it gives the model a single complete "task" presentation rather than splitting between system context and user request.
+The prompt is deliberately _not_ a system message — it's one big `HumanMessage` containing everything. This is a quirk worth noting: it gives the model a single complete "task" presentation rather than splitting between system context and user request.
 
 Hard rules embedded:
+
 - **Output language must match user input language** — they emphasize this with `CRITICAL` because deep-research bench has 50 Chinese tasks and earlier versions would drift to English
 - Numbered citations sequentially with no gaps; sources as a Markdown list at end
 - Structure adapts to query type (comparison vs list vs overview vs simple answer — each gets a different layout sketch in the prompt)
 
-Token-limit retry: tries the call. If it fails on token limit, truncate findings to `model_token_limit * 4` chars (the *4 is a rough char-per-token approximation). On further retries, shave 10% per attempt, up to 3.
+Token-limit retry: tries the call. If it fails on token limit, truncate findings to `model_token_limit * 4` chars (the \*4 is a rough char-per-token approximation). On further retries, shave 10% per attempt, up to 3.
 
 # State design — the clever bits
 
@@ -136,9 +139,10 @@ def override_reducer(current_value, new_value):
         return operator.add(current_value, new_value)
 ```
 
-Default LangGraph behaviour for list fields is to *append* concurrent updates. But sometimes you need to *replace*. So they overload: pass a list normally to append, or pass `{"type": "override", "value": [...]}` to replace.
+Default LangGraph behaviour for list fields is to _append_ concurrent updates. But sometimes you need to _replace_. So they overload: pass a list normally to append, or pass `{"type": "override", "value": [...]}` to replace.
 
 Used in two places:
+
 1. `write_research_brief` resets `supervisor_messages` (don't want stale clarification turns leaking into the supervisor's clean context)
 2. `final_report_generation` clears `notes` at the end (frees memory in long-running deployments)
 
@@ -146,11 +150,11 @@ It's a nice trick — keeps the default ergonomic for the common case, with an o
 
 ## Three nested state types
 
-| State | Why separate |
-|---|---|
-| `AgentState` | User-facing `messages`, plus internal `supervisor_messages`, `notes`, etc. |
-| `SupervisorState` | Just what the supervisor loop reads/writes |
-| `ResearcherState` | Per-task context; ephemeral, one per parallel researcher |
+| State             | Why separate                                                               |
+| ----------------- | -------------------------------------------------------------------------- |
+| `AgentState`      | User-facing `messages`, plus internal `supervisor_messages`, `notes`, etc. |
+| `SupervisorState` | Just what the supervisor loop reads/writes                                 |
+| `ResearcherState` | Per-task context; ephemeral, one per parallel researcher                   |
 
 The supervisor state is **not a `MessagesState`** — it's a plain `TypedDict` with its own `supervisor_messages` field. This is because the supervisor's conversation is a totally separate thread from the user's. If both used the same `messages` field with `add_messages`, they'd interleave and you'd get a chaotic context.
 
@@ -160,12 +164,12 @@ Structured outputs (`ClarifyWithUser`, `ResearchQuestion`, `ConductResearch`, `R
 
 Distinct models for distinct jobs (all set in `Configuration`):
 
-| Role | Default | Why |
-|---|---|---|
+| Role                  | Default        | Why                                                              |
+| --------------------- | -------------- | ---------------------------------------------------------------- |
 | `summarization_model` | `gpt-4.1-mini` | Per-URL webpage summarization (high volume, cheap model is fine) |
-| `research_model` | `gpt-4.1` | Powers supervisor + researcher (needs tool-calling skill) |
-| `compression_model` | `gpt-4.1` | Cleanup pass on researcher trajectories |
-| `final_report_model` | `gpt-4.1` | One-shot report writer |
+| `research_model`      | `gpt-4.1`      | Powers supervisor + researcher (needs tool-calling skill)        |
+| `compression_model`   | `gpt-4.1`      | Cleanup pass on researcher trajectories                          |
+| `final_report_model`  | `gpt-4.1`      | One-shot report writer                                           |
 
 The tiered approach means cost-sensitive deployments can swap a cheap model into the high-volume slots (summarization, compression) while keeping a strong one for the report. Constraint: any model used **must support structured outputs and tool calling** — that's what `init_chat_model()` abstracts over.
 
