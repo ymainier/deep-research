@@ -4,6 +4,7 @@ import type { ModelMessage } from "ai";
 import { dedupeAndNumber, validateReport } from "./citations.ts";
 import type { NumberedSource } from "./citations.ts";
 import { truncatePlan } from "./plan.ts";
+import { harvestSources } from "./researcher.ts";
 import {
   ASSESS_PROMPT,
   BRIEF_PROMPT,
@@ -131,6 +132,13 @@ async function runResearcher({
     },
   });
 
+  // Sources are harvested deterministically from the structured tool
+  // results. The compression model often can't recover URLs from a
+  // server-executed parallelSearch transcript (the typed results don't
+  // always survive into response.messages). We let the model own
+  // `findings` (lossless rewrite) and `queries`; sources come from code.
+  const harvested = harvestSources(result.toolResults);
+
   try {
     // Compression call defaults to the research-tier model. Per the PRD,
     // swap to config.compressionModel when cost matters — one-line change.
@@ -143,7 +151,7 @@ async function runResearcher({
         { role: "user", content: COMPRESSION_INSTRUCTION },
       ],
     });
-    return compressed.object;
+    return { ...compressed.object, sources: harvested };
   } catch {
     return null;
   }
