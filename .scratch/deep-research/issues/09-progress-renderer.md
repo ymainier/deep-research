@@ -1,6 +1,6 @@
 # Progress renderer + stdout/stderr split
 
-Status: ready-for-agent
+Status: done
 
 ## Parent
 

@@ -1,10 +1,17 @@
 import { gateway } from "@ai-sdk/gateway";
-import { generateObject, generateText, jsonSchema, stepCountIs } from "ai";
+import {
+  generateObject,
+  generateText,
+  jsonSchema,
+  stepCountIs,
+  streamText,
+} from "ai";
 import type { ModelMessage } from "ai";
 import { dedupeAndNumber, validateReport } from "./citations.ts";
 import type { NumberedSource } from "./citations.ts";
 import { truncatePlan } from "./plan.ts";
 import type { RunState } from "./persistence.ts";
+import type { ProgressRenderer } from "./progress.ts";
 import { harvestSources } from "./researcher.ts";
 import {
   ASSESS_PROMPT,
@@ -98,15 +105,27 @@ async function runResearcher({
   brief,
   subtopic,
   model,
+  index,
+  renderer,
 }: {
   brief: string;
   subtopic: string;
   model: string;
+  index: number;
+  renderer?: ProgressRenderer;
 }): Promise<CompressedFindings | null> {
   const userPrompt = `Brief:\n${brief}\n\nSub-topic to investigate:\n${subtopic}`;
   const tools = {
     web_search: gateway.tools.parallelSearch({ mode: "agentic" }),
   };
+  renderer?.emit({
+    kind: "researcherUpdate",
+    index,
+    subtopic,
+    searches: 0,
+    max: MAX_SEARCHES_PER_RESEARCHER,
+    status: "running",
+  });
   const result = await generateText({
     model,
     system: RESEARCHER_PROMPT,
@@ -128,12 +147,23 @@ async function runResearcher({
           n + s.toolCalls.filter((c) => c.toolName === "web_search").length,
         0,
       );
+      renderer?.emit({
+        kind: "researcherUpdate",
+        index,
+        subtopic,
+        searches: used,
+        max: MAX_SEARCHES_PER_RESEARCHER,
+        status: "running",
+      });
       if (used >= MAX_SEARCHES_PER_RESEARCHER) {
         return { activeTools: [] };
       }
       return {};
     },
   });
+  const usedSearches = result.toolCalls.filter(
+    (c) => c.toolName === "web_search",
+  ).length;
 
   // Sources are harvested deterministically from the structured tool
   // results. The compression model often can't recover URLs from a
@@ -154,8 +184,24 @@ async function runResearcher({
         { role: "user", content: COMPRESSION_INSTRUCTION },
       ],
     });
+    renderer?.emit({
+      kind: "researcherUpdate",
+      index,
+      subtopic,
+      searches: usedSearches,
+      max: MAX_SEARCHES_PER_RESEARCHER,
+      status: "done",
+    });
     return { ...compressed.object, sources: harvested };
   } catch {
+    renderer?.emit({
+      kind: "researcherUpdate",
+      index,
+      subtopic,
+      searches: usedSearches,
+      max: MAX_SEARCHES_PER_RESEARCHER,
+      status: "failed",
+    });
     return null;
   }
 }
@@ -164,20 +210,33 @@ async function dispatchBatch({
   subtopics,
   brief,
   model,
+  renderer,
+  indexOffset = 1,
 }: {
   subtopics: string[];
   brief: string;
   model: string;
+  renderer?: ProgressRenderer;
+  indexOffset?: number;
 }): Promise<CompressedFindings[]> {
+  renderer?.emit({ kind: "researchersDispatched", subtopics });
   const settled = await Promise.all(
-    subtopics.map(async (subtopic) => {
+    subtopics.map(async (subtopic, i) => {
+      const index = indexOffset + i;
       try {
-        return await runResearcher({ brief, subtopic, model });
+        return await runResearcher({
+          brief,
+          subtopic,
+          model,
+          index,
+          renderer,
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        process.stderr.write(
-          `[warn] researcher failed for sub-topic ${JSON.stringify(subtopic)}: ${message}\n`,
-        );
+        renderer?.emit({
+          kind: "warning",
+          message: `researcher failed for sub-topic ${JSON.stringify(subtopic)}: ${message}`,
+        });
         return null;
       }
     }),
@@ -190,12 +249,17 @@ export async function runResearch({
   messages,
   model,
   maxParallel = MAX_CONCURRENT_RESEARCHERS,
+  renderer,
+  onChunk,
 }: {
   question: string;
   messages: ModelMessage[];
   model: string;
   maxParallel?: number;
+  renderer?: ProgressRenderer;
+  onChunk?: (chunk: string) => void;
 }): Promise<{ state: RunState; report: string }> {
+  renderer?.emit({ kind: "phaseStart", phase: "Brief" });
   const briefResult = await generateObject({
     model,
     system: BRIEF_PROMPT,
@@ -203,7 +267,9 @@ export async function runResearch({
     schema: briefSchema,
   });
   const brief = briefResult.object.brief;
+  renderer?.emit({ kind: "phaseEnd", phase: "Brief" });
 
+  renderer?.emit({ kind: "phaseStart", phase: "Plan" });
   const planResult = await generateObject({
     model,
     system: PLAN_PROMPT,
@@ -211,8 +277,16 @@ export async function runResearch({
     schema: planSchema,
   });
   const subtopics = truncatePlan(planResult.object.subtopics, maxParallel);
+  renderer?.emit({ kind: "phaseEnd", phase: "Plan" });
 
-  const compressed = await dispatchBatch({ subtopics, brief, model });
+  renderer?.emit({ kind: "phaseStart", phase: "Researchers" });
+  const compressed = await dispatchBatch({
+    subtopics,
+    brief,
+    model,
+    renderer,
+  });
+  renderer?.emit({ kind: "phaseEnd", phase: "Researchers" });
 
   // Gap-fill round: at most one assess call, at most one extra batch.
   // Hard cap of 2 rounds total per Run is structural — there is exactly
@@ -222,6 +296,7 @@ export async function runResearch({
     additionalSubtopics: [],
   };
   if (compressed.length > 0) {
+    renderer?.emit({ kind: "phaseStart", phase: "Assess" });
     const assessResult = await generateObject({
       model,
       system: ASSESS_PROMPT,
@@ -231,17 +306,22 @@ export async function runResearch({
       schema: assessmentSchema,
     });
     assessment = assessResult.object;
+    renderer?.emit({ kind: "phaseEnd", phase: "Assess" });
     if (!assessment.complete && assessment.additionalSubtopics.length > 0) {
       const gapSubtopics = truncatePlan(
         assessment.additionalSubtopics,
         maxParallel,
       );
+      renderer?.emit({ kind: "phaseStart", phase: "Gap-fill researchers" });
       const gapFindings = await dispatchBatch({
         subtopics: gapSubtopics,
         brief,
         model,
+        renderer,
+        indexOffset: subtopics.length + 1,
       });
       compressed.push(...gapFindings);
+      renderer?.emit({ kind: "phaseEnd", phase: "Gap-fill researchers" });
     }
   }
 
@@ -255,29 +335,39 @@ export async function runResearch({
     sources,
   };
 
-  const report = await runWriterOnly({ state, model });
+  const report = await runWriterOnly({ state, model, renderer, onChunk });
   return { state, report };
 }
 
 export async function runWriterOnly({
   state,
   model,
+  renderer,
+  onChunk,
 }: {
   state: RunState;
   model: string;
+  renderer?: ProgressRenderer;
+  onChunk?: (chunk: string) => void;
 }): Promise<string> {
   const findingsBlock = state.researchers
     .map((c) => c.findings)
     .join("\n\n---\n\n");
   const sourcesBlock = formatSourcesBlock(state.sources);
 
-  const writerResult = await generateText({
+  renderer?.emit({ kind: "phaseStart", phase: "Writer" });
+  const result = streamText({
     model,
     system: WRITER_PROMPT,
     prompt: `Brief:\n${state.brief}\n\nAvailable sources:\n${sourcesBlock}\n\nResearcher findings:\n${findingsBlock}`,
   });
+  let report = "";
+  for await (const chunk of result.textStream) {
+    report += chunk;
+    onChunk?.(chunk);
+  }
+  renderer?.emit({ kind: "phaseEnd", phase: "Writer" });
 
-  const report = writerResult.text;
   const validation = validateReport(report, state.sources);
   if (!validation.ok) {
     const parts: string[] = [];
@@ -291,7 +381,12 @@ export async function runWriterOnly({
         `${validation.missingNumbers.length} missing number(s): ${validation.missingNumbers.join(", ")}`,
       );
     }
-    process.stderr.write(`[warn] citation validation: ${parts.join("; ")}\n`);
+    const message = `citation validation: ${parts.join("; ")}`;
+    if (renderer) {
+      renderer.emit({ kind: "warning", message });
+    } else {
+      process.stderr.write(`[warn] ${message}\n`);
+    }
   }
 
   return report;

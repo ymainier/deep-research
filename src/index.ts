@@ -6,6 +6,7 @@ import { runClarification } from "./clarify.ts";
 import { loadConfig } from "./config.ts";
 import { loadState, writeRun } from "./persistence.ts";
 import { runResearch, runWriterOnly } from "./pipeline.ts";
+import { createProgressRenderer } from "./progress.ts";
 import { formatTimestamp } from "./timestamp.ts";
 
 const USAGE =
@@ -51,6 +52,10 @@ async function main(): Promise<void> {
   process.env.AI_GATEWAY_API_KEY = config.gatewayApiKey;
 
   const baseOutDir = resolveOutDir(outDir);
+  const renderer = createProgressRenderer(process.stderr);
+  const onChunk = (chunk: string): void => {
+    process.stdout.write(chunk);
+  };
 
   // --from-state: skip clarify/research, run only the writer over the
   // saved state. Useful for iterating on the writer prompt cheaply.
@@ -62,10 +67,16 @@ async function main(): Promise<void> {
       process.stderr.write(`${(err as Error).message}\n`);
       process.exit(1);
     }
-    const report = await runWriterOnly({ state, model: config.researchModel });
+    const report = await runWriterOnly({
+      state,
+      model: config.researchModel,
+      renderer,
+      onChunk,
+    });
+    renderer.close();
     const runDir = join(baseOutDir, formatTimestamp(new Date()));
     await writeRun({ state, report, runDir });
-    process.stderr.write(`report written to ${join(runDir, "report.md")}\n`);
+    process.stderr.write(`\nreport written to ${join(runDir, "report.md")}\n`);
     return;
   }
 
@@ -117,11 +128,14 @@ async function main(): Promise<void> {
     messages: outcome.messages,
     model: config.researchModel,
     maxParallel,
+    renderer,
+    onChunk,
   });
+  renderer.close();
 
   const runDir = join(baseOutDir, formatTimestamp(new Date()));
   await writeRun({ state, report, runDir });
-  process.stderr.write(`report written to ${join(runDir, "report.md")}\n`);
+  process.stderr.write(`\nreport written to ${join(runDir, "report.md")}\n`);
 }
 
 main().catch((err: unknown) => {
