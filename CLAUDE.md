@@ -5,8 +5,9 @@
 - `noEmit: true` in tsconfig is intentional — no build step
 
 ## Scripts
-- `pnpm dev` — run `src/index.ts` in watch mode
+- `pnpm research "<question>"` — run the deep-research CLI
 - `pnpm test` — run tests once with vitest
+- `pnpm test:live` — gated live smoke test (requires `RUN_LIVE=1` and `AI_GATEWAY_API_KEY`)
 - `pnpm lint` — eslint
 - `pnpm format` — prettier
 - `pnpm typecheck` — tsc type check only
