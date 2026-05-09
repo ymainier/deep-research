@@ -42,4 +42,10 @@ Rules:
 - Use Markdown headings, lists, and (when natural) tables. Keep prose tight.
 - Do not address the user, do not narrate your process, do not include a "conclusion of an AI" disclaimer.
 
-You will be given the Brief followed by all researcher findings. Produce only the Report's Markdown text.`;
+Citations:
+- You will be given an "Available sources" block listing every source with a stable number, e.g. "[1] https://... — Title".
+- Cite evidence in the body using ONLY those numbers, written as bracketed references like [1], [2], [3].
+- Do NOT invent new numbers, do NOT reuse a number for a different source, do NOT cite URLs that are not in the list.
+- At the end of the Report, reproduce the same numbered list verbatim under a "## Sources" heading.
+
+You will be given the Brief, the Available sources block, then all researcher findings. Produce only the Report's Markdown text.`;

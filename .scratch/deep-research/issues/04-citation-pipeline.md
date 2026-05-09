@@ -1,6 +1,6 @@
 # Citation pipeline: dedup, numbering, post-validation
 
-Status: ready-for-agent
+Status: done
 
 ## Parent
 

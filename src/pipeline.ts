@@ -1,5 +1,7 @@
 import { gateway } from "@ai-sdk/gateway";
 import { generateObject, generateText, jsonSchema, stepCountIs } from "ai";
+import { dedupeAndNumber, validateReport } from "./citations.ts";
+import type { NumberedSource } from "./citations.ts";
 import { truncatePlan } from "./plan.ts";
 import {
   BRIEF_PROMPT,
@@ -160,12 +162,36 @@ export async function runResearch({
   }
 
   const findingsBlock = compressed.map((c) => c.findings).join("\n\n---\n\n");
+  const sources = dedupeAndNumber(compressed);
+  const sourcesBlock = formatSourcesBlock(sources);
 
   const writerResult = await generateText({
     model,
     system: WRITER_PROMPT,
-    prompt: `Brief:\n${brief}\n\nResearcher findings:\n${findingsBlock}`,
+    prompt: `Brief:\n${brief}\n\nAvailable sources:\n${sourcesBlock}\n\nResearcher findings:\n${findingsBlock}`,
   });
 
-  return writerResult.text;
+  const report = writerResult.text;
+  const validation = validateReport(report, sources);
+  if (!validation.ok) {
+    const parts: string[] = [];
+    if (validation.unreferencedSources.length > 0) {
+      parts.push(
+        `${validation.unreferencedSources.length} unreferenced source(s): ${validation.unreferencedSources.join(", ")}`,
+      );
+    }
+    if (validation.missingNumbers.length > 0) {
+      parts.push(
+        `${validation.missingNumbers.length} missing number(s): ${validation.missingNumbers.join(", ")}`,
+      );
+    }
+    process.stderr.write(`[warn] citation validation: ${parts.join("; ")}\n`);
+  }
+
+  return report;
+}
+
+function formatSourcesBlock(sources: NumberedSource[]): string {
+  if (sources.length === 0) return "(no sources collected)";
+  return sources.map((s) => `[${s.n}] ${s.url} — ${s.title}`).join("\n");
 }
