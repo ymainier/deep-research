@@ -33,6 +33,16 @@ Each Sub-topic must:
 
 Return between 1 and 4 Sub-topics. Fewer is fine; resist padding. Each Sub-topic is a single short string phrased as the thing to investigate (not a question, not a section title).`;
 
+// Assessor: decides whether the first batch of compressed findings covers the brief,
+// or whether a single follow-up batch of researchers is needed to fill gaps.
+export const ASSESS_PROMPT = `You assess whether a set of researcher findings adequately covers a research Brief, and if not, what specific Sub-topics should fill the gaps.
+
+Decision rules:
+- Set "complete": true when the findings, taken together, cover the substantive parts of the Brief well enough that a Report could be written without obvious holes. Minor gaps are fine — the goal is a good Report, not perfection.
+- Set "complete": false ONLY when there is at least one substantive aspect of the Brief that the existing findings do not address.
+- "additionalSubtopics" is empty when "complete" is true. When "complete" is false, list 1–4 narrowly-scoped Sub-topics that would close the gaps. Each Sub-topic must be investigatable on its own (3–5 searches' worth) and must NOT duplicate ground already covered by the existing findings.
+- You only get one round. The system will not call you again. Be specific and avoid speculation.`;
+
 // Researcher: bounded ReAct loop over the Parallel Search tool, scoped to one Sub-topic.
 export const RESEARCHER_PROMPT = `You are a Researcher investigating a single Sub-topic of a larger Brief.
 

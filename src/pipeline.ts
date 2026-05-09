@@ -5,6 +5,7 @@ import { dedupeAndNumber, validateReport } from "./citations.ts";
 import type { NumberedSource } from "./citations.ts";
 import { truncatePlan } from "./plan.ts";
 import {
+  ASSESS_PROMPT,
   BRIEF_PROMPT,
   PLAN_PROMPT,
   RESEARCHER_PROMPT,
@@ -34,6 +35,19 @@ const planSchema = jsonSchema<{ subtopics: string[] }>({
     subtopics: { type: "array", items: { type: "string" } },
   },
   required: ["subtopics"],
+  additionalProperties: false,
+});
+
+const assessmentSchema = jsonSchema<{
+  complete: boolean;
+  additionalSubtopics: string[];
+}>({
+  type: "object",
+  properties: {
+    complete: { type: "boolean" },
+    additionalSubtopics: { type: "array", items: { type: "string" } },
+  },
+  required: ["complete", "additionalSubtopics"],
   additionalProperties: false,
 });
 
@@ -135,6 +149,31 @@ async function runResearcher({
   }
 }
 
+async function dispatchBatch({
+  subtopics,
+  brief,
+  model,
+}: {
+  subtopics: string[];
+  brief: string;
+  model: string;
+}): Promise<CompressedFindings[]> {
+  const settled = await Promise.all(
+    subtopics.map(async (subtopic) => {
+      try {
+        return await runResearcher({ brief, subtopic, model });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(
+          `[warn] researcher failed for sub-topic ${JSON.stringify(subtopic)}: ${message}\n`,
+        );
+        return null;
+      }
+    }),
+  );
+  return settled.filter((r): r is CompressedFindings => r !== null);
+}
+
 export async function runResearch({
   messages,
   model,
@@ -160,22 +199,36 @@ export async function runResearch({
   });
   const subtopics = truncatePlan(planResult.object.subtopics, maxParallel);
 
-  const settled = await Promise.all(
-    subtopics.map(async (subtopic) => {
-      try {
-        return await runResearcher({ brief, subtopic, model });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        process.stderr.write(
-          `[warn] researcher failed for sub-topic ${JSON.stringify(subtopic)}: ${message}\n`,
-        );
-        return null;
-      }
-    }),
-  );
-  const compressed: CompressedFindings[] = settled.filter(
-    (r): r is CompressedFindings => r !== null,
-  );
+  const compressed = await dispatchBatch({ subtopics, brief, model });
+
+  // Gap-fill round: at most one assess call, at most one extra batch.
+  // Hard cap of 2 rounds total per Run is structural — there is exactly
+  // one call site for the assessor and no surrounding loop.
+  if (compressed.length > 0) {
+    const assessment = await generateObject({
+      model,
+      system: ASSESS_PROMPT,
+      prompt: `Brief:\n${brief}\n\nFindings so far:\n${compressed
+        .map((c, i) => `[${i + 1}] ${c.findings}`)
+        .join("\n\n---\n\n")}`,
+      schema: assessmentSchema,
+    });
+    if (
+      !assessment.object.complete &&
+      assessment.object.additionalSubtopics.length > 0
+    ) {
+      const gapSubtopics = truncatePlan(
+        assessment.object.additionalSubtopics,
+        maxParallel,
+      );
+      const gapFindings = await dispatchBatch({
+        subtopics: gapSubtopics,
+        brief,
+        model,
+      });
+      compressed.push(...gapFindings);
+    }
+  }
 
   const findingsBlock = compressed.map((c) => c.findings).join("\n\n---\n\n");
   const sources = dedupeAndNumber(compressed);
