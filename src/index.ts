@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 import { join } from "node:path";
-import { gateway } from "@ai-sdk/gateway";
-import { generateText } from "ai";
 import { parseCliArgs } from "./cli-args.ts";
 import { loadConfig } from "./config.ts";
 import { writeReport } from "./persistence.ts";
+import { runResearch } from "./pipeline.ts";
 import { formatTimestamp } from "./timestamp.ts";
 
 async function main(): Promise<void> {
@@ -32,10 +31,9 @@ async function main(): Promise<void> {
 
   process.env.AI_GATEWAY_API_KEY = config.gatewayApiKey;
 
-  const { text } = await generateText({
+  const text = await runResearch({
+    question,
     model: config.researchModel,
-    prompt: question,
-    tools: { web_search: gateway.tools.parallelSearch({ mode: "agentic" }) },
   });
 
   const runDir = join(process.cwd(), "reports", formatTimestamp(new Date()));

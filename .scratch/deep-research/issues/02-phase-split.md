@@ -1,6 +1,6 @@
 # Phase split: brief → plan → sequential researchers → writer
 
-Status: ready-for-agent
+Status: done
 
 ## Parent
 
