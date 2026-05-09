@@ -1,6 +1,6 @@
 # Persistence shape + `--from-state`
 
-Status: ready-for-agent
+Status: done
 
 ## Parent
 

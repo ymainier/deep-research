@@ -4,6 +4,8 @@ export type CliArgs = {
   question: string | undefined;
   maxParallel: number;
   noClarify: boolean;
+  fromState: string | undefined;
+  outDir: string | undefined;
 };
 
 const DEFAULT_MAX_PARALLEL = 4;
@@ -14,6 +16,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
     options: {
       "max-parallel": { type: "string" },
       "no-clarify": { type: "boolean", default: false },
+      "from-state": { type: "string" },
+      "out-dir": { type: "string" },
     },
     allowPositionals: true,
   });
@@ -22,6 +26,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
     question: raw ? raw : undefined,
     maxParallel: parseMaxParallel(values["max-parallel"]),
     noClarify: values["no-clarify"] === true,
+    fromState: values["from-state"],
+    outDir: values["out-dir"],
   };
 }
 

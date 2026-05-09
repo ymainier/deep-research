@@ -65,4 +65,22 @@ describe("parseCliArgs", () => {
       parseCliArgs(["What is X?", "--max-parallel", "33"]),
     ).toThrowError(/max-parallel/);
   });
+
+  it("--from-state <path> exposes the path to the caller", () => {
+    expect(parseCliArgs(["--from-state", "/tmp/run/state.json"])).toMatchObject(
+      { fromState: "/tmp/run/state.json" },
+    );
+  });
+
+  it("--out-dir <path> exposes the path to the caller", () => {
+    expect(
+      parseCliArgs(["What is X?", "--out-dir", "/tmp/runs"]),
+    ).toMatchObject({ outDir: "/tmp/runs" });
+  });
+
+  it("does not require a positional question when --from-state is given", () => {
+    expect(() =>
+      parseCliArgs(["--from-state", "/tmp/state.json"]),
+    ).not.toThrow();
+  });
 });

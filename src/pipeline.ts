@@ -4,6 +4,7 @@ import type { ModelMessage } from "ai";
 import { dedupeAndNumber, validateReport } from "./citations.ts";
 import type { NumberedSource } from "./citations.ts";
 import { truncatePlan } from "./plan.ts";
+import type { RunState } from "./persistence.ts";
 import { harvestSources } from "./researcher.ts";
 import {
   ASSESS_PROMPT,
@@ -16,6 +17,8 @@ import {
 export const MAX_RESEARCHER_STEPS = 8;
 export const MAX_SEARCHES_PER_RESEARCHER = 5;
 export const MAX_CONCURRENT_RESEARCHERS = 4;
+
+export type Brief = string;
 
 export type CompressedFindings = {
   queries: string[];
@@ -183,14 +186,16 @@ async function dispatchBatch({
 }
 
 export async function runResearch({
+  question,
   messages,
   model,
   maxParallel = MAX_CONCURRENT_RESEARCHERS,
 }: {
+  question: string;
   messages: ModelMessage[];
   model: string;
   maxParallel?: number;
-}): Promise<string> {
+}): Promise<{ state: RunState; report: string }> {
   const briefResult = await generateObject({
     model,
     system: BRIEF_PROMPT,
@@ -212,8 +217,12 @@ export async function runResearch({
   // Gap-fill round: at most one assess call, at most one extra batch.
   // Hard cap of 2 rounds total per Run is structural — there is exactly
   // one call site for the assessor and no surrounding loop.
+  let assessment: { complete: boolean; additionalSubtopics: string[] } = {
+    complete: true,
+    additionalSubtopics: [],
+  };
   if (compressed.length > 0) {
-    const assessment = await generateObject({
+    const assessResult = await generateObject({
       model,
       system: ASSESS_PROMPT,
       prompt: `Brief:\n${brief}\n\nFindings so far:\n${compressed
@@ -221,12 +230,10 @@ export async function runResearch({
         .join("\n\n---\n\n")}`,
       schema: assessmentSchema,
     });
-    if (
-      !assessment.object.complete &&
-      assessment.object.additionalSubtopics.length > 0
-    ) {
+    assessment = assessResult.object;
+    if (!assessment.complete && assessment.additionalSubtopics.length > 0) {
       const gapSubtopics = truncatePlan(
-        assessment.object.additionalSubtopics,
+        assessment.additionalSubtopics,
         maxParallel,
       );
       const gapFindings = await dispatchBatch({
@@ -238,18 +245,40 @@ export async function runResearch({
     }
   }
 
-  const findingsBlock = compressed.map((c) => c.findings).join("\n\n---\n\n");
   const sources = dedupeAndNumber(compressed);
-  const sourcesBlock = formatSourcesBlock(sources);
+  const state: RunState = {
+    question,
+    brief,
+    plan: { subtopics },
+    researchers: compressed,
+    assessment,
+    sources,
+  };
+
+  const report = await runWriterOnly({ state, model });
+  return { state, report };
+}
+
+export async function runWriterOnly({
+  state,
+  model,
+}: {
+  state: RunState;
+  model: string;
+}): Promise<string> {
+  const findingsBlock = state.researchers
+    .map((c) => c.findings)
+    .join("\n\n---\n\n");
+  const sourcesBlock = formatSourcesBlock(state.sources);
 
   const writerResult = await generateText({
     model,
     system: WRITER_PROMPT,
-    prompt: `Brief:\n${brief}\n\nAvailable sources:\n${sourcesBlock}\n\nResearcher findings:\n${findingsBlock}`,
+    prompt: `Brief:\n${state.brief}\n\nAvailable sources:\n${sourcesBlock}\n\nResearcher findings:\n${findingsBlock}`,
   });
 
   const report = writerResult.text;
-  const validation = validateReport(report, sources);
+  const validation = validateReport(report, state.sources);
   if (!validation.ok) {
     const parts: string[] = [];
     if (validation.unreferencedSources.length > 0) {

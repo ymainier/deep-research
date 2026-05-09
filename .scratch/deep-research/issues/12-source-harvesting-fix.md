@@ -1,6 +1,10 @@
 # Source harvesting from search tool results
 
-Status: done
+Status: needs-info
+
+## Comments
+
+- 2026-05-09: First fix landed (harvestSources from result.toolResults), tests green. User reports a real run still shows no citations / empty sources. Re-open and investigate. Next debugging step (cheap once #08 lands): inspect state.json to see whether harvested sources are reaching CompressedFindings. Possible causes to explore: `result.toolResults` empty for provider-executed parallelSearch; tool name mismatch (gateway may report something other than "web_search" for the typed result); sources reaching compressed.sources but writer ignoring the available-sources block.
 
 ## Parent
 

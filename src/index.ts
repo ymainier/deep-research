@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import * as readline from "node:readline/promises";
 import { parseCliArgs } from "./cli-args.ts";
 import { runClarification } from "./clarify.ts";
 import { loadConfig } from "./config.ts";
-import { writeReport } from "./persistence.ts";
-import { runResearch } from "./pipeline.ts";
+import { loadState, writeRun } from "./persistence.ts";
+import { runResearch, runWriterOnly } from "./pipeline.ts";
 import { formatTimestamp } from "./timestamp.ts";
 
 const USAGE =
-  'usage: pnpm research "<question>" [--max-parallel <n>] [--no-clarify]';
+  'usage: pnpm research "<question>" [--max-parallel <n>] [--no-clarify] [--out-dir <path>] [--from-state <path>]';
 
 async function readQuestionFromStdin(): Promise<string | null> {
   if (process.stdin.isTTY) return null;
@@ -20,6 +20,11 @@ async function readQuestionFromStdin(): Promise<string | null> {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function resolveOutDir(outDir: string | undefined): string {
+  const base = outDir ?? "reports";
+  return isAbsolute(base) ? base : join(process.cwd(), base);
+}
+
 async function main(): Promise<void> {
   let parsed;
   try {
@@ -28,17 +33,7 @@ async function main(): Promise<void> {
     process.stderr.write(`${(err as Error).message}\n`);
     process.exit(1);
   }
-  const { maxParallel, noClarify } = parsed;
-
-  let question = parsed.question;
-  if (!question) {
-    const fromStdin = await readQuestionFromStdin();
-    if (!fromStdin) {
-      process.stderr.write(`${USAGE}\n`);
-      process.exit(1);
-    }
-    question = fromStdin;
-  }
+  const { maxParallel, noClarify, fromState, outDir } = parsed;
 
   try {
     process.loadEnvFile();
@@ -53,8 +48,36 @@ async function main(): Promise<void> {
     process.stderr.write(`${(err as Error).message}\n`);
     process.exit(1);
   }
-
   process.env.AI_GATEWAY_API_KEY = config.gatewayApiKey;
+
+  const baseOutDir = resolveOutDir(outDir);
+
+  // --from-state: skip clarify/research, run only the writer over the
+  // saved state. Useful for iterating on the writer prompt cheaply.
+  if (fromState) {
+    let state;
+    try {
+      state = await loadState(fromState);
+    } catch (err) {
+      process.stderr.write(`${(err as Error).message}\n`);
+      process.exit(1);
+    }
+    const report = await runWriterOnly({ state, model: config.researchModel });
+    const runDir = join(baseOutDir, formatTimestamp(new Date()));
+    await writeRun({ state, report, runDir });
+    process.stderr.write(`report written to ${join(runDir, "report.md")}\n`);
+    return;
+  }
+
+  let question = parsed.question;
+  if (!question) {
+    const fromStdin = await readQuestionFromStdin();
+    if (!fromStdin) {
+      process.stderr.write(`${USAGE}\n`);
+      process.exit(1);
+    }
+    question = fromStdin;
+  }
 
   const rl = readline.createInterface({
     input: process.stdin,
@@ -89,15 +112,16 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  const text = await runResearch({
+  const { state, report } = await runResearch({
+    question,
     messages: outcome.messages,
     model: config.researchModel,
     maxParallel,
   });
 
-  const runDir = join(process.cwd(), "reports", formatTimestamp(new Date()));
-  const path = await writeReport(runDir, text);
-  process.stderr.write(`report written to ${path}\n`);
+  const runDir = join(baseOutDir, formatTimestamp(new Date()));
+  await writeRun({ state, report, runDir });
+  process.stderr.write(`report written to ${join(runDir, "report.md")}\n`);
 }
 
 main().catch((err: unknown) => {
