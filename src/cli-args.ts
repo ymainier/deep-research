@@ -1,11 +1,11 @@
 import { parseArgs } from "node:util";
 
 export type CliArgs = {
-  question: string;
+  question: string | undefined;
   maxParallel: number;
+  noClarify: boolean;
 };
 
-const USAGE = 'usage: pnpm research "<question>" [--max-parallel <n>]';
 const DEFAULT_MAX_PARALLEL = 4;
 
 export function parseCliArgs(argv: string[]): CliArgs {
@@ -13,16 +13,15 @@ export function parseCliArgs(argv: string[]): CliArgs {
     args: argv,
     options: {
       "max-parallel": { type: "string" },
+      "no-clarify": { type: "boolean", default: false },
     },
     allowPositionals: true,
   });
-  const question = positionals[0]?.trim();
-  if (!question) {
-    throw new Error(USAGE);
-  }
+  const raw = positionals[0]?.trim();
   return {
-    question,
+    question: raw ? raw : undefined,
     maxParallel: parseMaxParallel(values["max-parallel"]),
+    noClarify: values["no-clarify"] === true,
   };
 }
 

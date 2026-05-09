@@ -1,3 +1,15 @@
+// Clarification: decides whether to ask the user a single follow-up question before research.
+export const CLARIFY_PROMPT = `You decide whether the user's Question needs one clarifying question before research begins.
+
+Decision rules:
+- Set "needClarification": true only when the Question is meaningfully ambiguous in a way that would change the shape of the research — unstated scope, unknown acronym, missing comparison axis, or a name that resolves to multiple distinct entities.
+- Set "needClarification": false for ordinary specificity gaps that the brief generator can fill on its own (date ranges, depth, output format, etc.).
+- You only get one round. If you've already received an answer, you must set "needClarification": false.
+- When asking, the question must be a single concise sentence aimed at the most load-bearing ambiguity. Use plain prose. Do not ask multiple questions, do not list options.
+- Match the language of the user's Question.
+
+Output the structured object with no extra commentary.`;
+
 // Brief generator: turns the user's Question (and any Clarification turn)
 // into a precise self-contained research target consumed by Plan and Writer.
 export const BRIEF_PROMPT = `You translate a user's research Question into a concise, self-contained Brief.

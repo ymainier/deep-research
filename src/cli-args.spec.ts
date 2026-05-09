@@ -2,25 +2,43 @@ import { describe, expect, it } from "vitest";
 import { parseCliArgs } from "./cli-args.ts";
 
 describe("parseCliArgs", () => {
-  it("returns the positional question with the default maxParallel of 4", () => {
+  it("returns the positional question with default flags", () => {
     expect(parseCliArgs(["What is X?"])).toEqual({
       question: "What is X?",
       maxParallel: 4,
+      noClarify: false,
     });
   });
 
-  it("throws a usage error when no positional argument is given", () => {
-    expect(() => parseCliArgs([])).toThrowError(/usage/i);
+  it("returns question: undefined when no positional argument is given (caller falls back to stdin)", () => {
+    expect(parseCliArgs([])).toEqual({
+      question: undefined,
+      maxParallel: 4,
+      noClarify: false,
+    });
   });
 
-  it("throws a usage error when the question is empty", () => {
-    expect(() => parseCliArgs(["   "])).toThrowError(/usage/i);
+  it("treats a whitespace-only positional as no question", () => {
+    expect(parseCliArgs(["   "])).toEqual({
+      question: undefined,
+      maxParallel: 4,
+      noClarify: false,
+    });
+  });
+
+  it("--no-clarify sets noClarify: true", () => {
+    expect(parseCliArgs(["What is X?", "--no-clarify"])).toEqual({
+      question: "What is X?",
+      maxParallel: 4,
+      noClarify: true,
+    });
   });
 
   it("--max-parallel <n> overrides the default", () => {
     expect(parseCliArgs(["What is X?", "--max-parallel", "8"])).toEqual({
       question: "What is X?",
       maxParallel: 8,
+      noClarify: false,
     });
   });
 

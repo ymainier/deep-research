@@ -1,6 +1,6 @@
 # Clarification turn
 
-Status: ready-for-agent
+Status: done
 
 ## Parent
 

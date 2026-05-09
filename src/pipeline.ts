@@ -1,5 +1,6 @@
 import { gateway } from "@ai-sdk/gateway";
 import { generateObject, generateText, jsonSchema, stepCountIs } from "ai";
+import type { ModelMessage } from "ai";
 import { dedupeAndNumber, validateReport } from "./citations.ts";
 import type { NumberedSource } from "./citations.ts";
 import { truncatePlan } from "./plan.ts";
@@ -135,18 +136,18 @@ async function runResearcher({
 }
 
 export async function runResearch({
-  question,
+  messages,
   model,
   maxParallel = MAX_CONCURRENT_RESEARCHERS,
 }: {
-  question: string;
+  messages: ModelMessage[];
   model: string;
   maxParallel?: number;
 }): Promise<string> {
   const briefResult = await generateObject({
     model,
     system: BRIEF_PROMPT,
-    prompt: question,
+    messages,
     schema: briefSchema,
   });
   const brief = briefResult.object.brief;
