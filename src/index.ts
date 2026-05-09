@@ -16,6 +16,12 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  try {
+    process.loadEnvFile();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+
   let config;
   try {
     config = loadConfig(process.env);

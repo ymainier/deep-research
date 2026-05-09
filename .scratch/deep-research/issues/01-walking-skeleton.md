@@ -1,6 +1,6 @@
 # Walking skeleton: `pnpm research` end-to-end
 
-Status: ready-for-agent
+Status: done
 
 ## Parent
 
@@ -21,14 +21,14 @@ Configuration is read from environment variables only:
 
 ## Acceptance criteria
 
-- [ ] `pnpm research "<question>"` runs to completion against real APIs and produces a non-empty `./reports/{timestamp}/report.md`
-- [ ] The `pnpm dev` script is removed from `package.json`; `pnpm research` is added
-- [ ] Missing `AI_GATEWAY_API_KEY` exits non-zero with a clear stderr message before any model call is attempted
-- [ ] Missing positional **Question** argument exits non-zero with a usage message
-- [ ] `RESEARCH_MODEL` env var, when set, overrides the default model ID
-- [ ] The timestamp directory format is sortable (e.g. `YYYY-MM-DDTHH-mm-ss`) and stable across runs
-- [ ] `pnpm typecheck && pnpm lint && pnpm test && pnpm format` all pass
-- [ ] No third-party CLI argument parser added — use `node:util.parseArgs`
+- [x] `pnpm research "<question>"` runs to completion against real APIs and produces a non-empty `./reports/{timestamp}/report.md`
+- [x] The `pnpm dev` script is removed from `package.json`; `pnpm research` is added
+- [x] Missing `AI_GATEWAY_API_KEY` exits non-zero with a clear stderr message before any model call is attempted
+- [x] Missing positional **Question** argument exits non-zero with a usage message
+- [x] `RESEARCH_MODEL` env var, when set, overrides the default model ID
+- [x] The timestamp directory format is sortable (e.g. `YYYY-MM-DDTHH-mm-ss`) and stable across runs
+- [x] `pnpm typecheck && pnpm lint && pnpm test && pnpm format` all pass
+- [x] No third-party CLI argument parser added — use `node:util.parseArgs`
 
 ## Blocked by
 
